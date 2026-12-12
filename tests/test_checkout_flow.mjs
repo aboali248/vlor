@@ -17,6 +17,7 @@ globalThis.fetch = async (url, options) => {
   posts.push({url, body:JSON.parse(options.body), key:options.headers['Idempotency-Key']});
   if (url === '/api/quote' && quoteFail) return {ok:false,status:503,json:async()=>({error:'unavailable'})};
   if (url === '/api/quote') return {ok:true,json:async()=>({subtotal:240,shipping:30,discount:0,total:270,prices:[{productId:'p',ml:50,price:120}]})};
+  if (pendingResponse === 'network-once') { pendingResponse = null; throw Error('network'); }
   if (pendingResponse === 'network') throw Error('network');
   return pendingResponse || {ok:true,status:201,json:async()=>({id:orderId,trackingToken:tracking,total:270})};
 };
@@ -80,8 +81,11 @@ await quote();assert.ok(JSON.stringify(renderer.toJSON()).includes('تعذر ح�
 await act(async()=>root2.findByType('form').props.onSubmit({preventDefault(){}}));assert.ok(JSON.stringify(renderer.toJSON()).includes('تعذر حساب الإجمالي'));
 quoteFail=false;await act(async()=>root2.findAllByType('button').find(x=>x.children.includes('إعادة حساب الإجمالي')).props.onClick());await quote();
 pendingResponse='network';await act(async()=>root2.findByType('form').props.onSubmit({preventDefault(){}}));assert.equal(cleared,false);assert.ok(JSON.stringify(renderer.toJSON()).includes('تعذر التأكد من إرسال الطلب'));assert.ok(!JSON.stringify(renderer.toJSON()).includes('تم تسجيل طلبك'));
-const retryKey=posts.filter(x=>x.url==='/api/orders').at(-1).key;pendingResponse=null;
-await act(async()=>root2.findByType('form').props.onSubmit({preventDefault(){}}));assert.equal(posts.filter(x=>x.url==='/api/orders').at(-1).key,retryKey);
+const retryKey=posts.filter(x=>x.url==='/api/orders').at(-1).key;pendingResponse='network-once';
+const beforeRetry=posts.filter(x=>x.url==='/api/orders').length;
+await act(async()=>root2.findByType('form').props.onSubmit({preventDefault(){}}));
+const automaticRetries=posts.filter(x=>x.url==='/api/orders').slice(beforeRetry);
+assert.equal(automaticRetries.length,2);assert.ok(automaticRetries.every(post=>post.key===retryKey));
 const guestSuccess=JSON.stringify(renderer.toJSON());assert.ok(guestSuccess.includes('شكرًا على ثقتك واختيارك لينا'));assert.ok(!guestSuccess.includes('Named'));assert.ok(!guestSuccess.includes('Guest Name'));assert.ok(guestSuccess.includes('عند حسن ظنك'));assert.equal(root2.findByType('a').props.href,`#/track/${tracking}`);
 await act(async()=>renderer.unmount());
 // English keeps the same profile greeting and does not claim the order was confirmed.
