@@ -118,14 +118,22 @@ export function CheckoutSheet({ open, onClose }: CheckoutSheetProps) {
         pending = { digest, key: crypto.randomUUID() }; pendingRef.current = pending;
         try { sessionStorage.setItem("malika.pendingOrder", JSON.stringify(pending)); } catch { /* retain key in memory */ }
       }
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 20000);
-      let response: Response;
-      let result: {id?:string; trackingToken?:string; total?:number; error?:string; code?:string};
-      try {
-        response = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": pending.key }, body, signal: controller.signal });
-        result = await response.json();
-      } finally { clearTimeout(timeout); }
+      // A lost response does not mean the transaction failed. Retry with the same
+      // idempotency key so the server returns the original order instead of creating another.
+      let response: Response | undefined;
+      let result: {id?:string; trackingToken?:string; total?:number; error?:string; code?:string} = {};
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 20000);
+        try {
+          response = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": pending.key }, body, signal: controller.signal });
+          result = await response.json();
+          if (response.status < 500) break;
+        } catch (error) {
+          if (attempt === 1) throw error;
+        } finally { clearTimeout(timeout); }
+      }
+      if (!response) throw new Error("Order response unavailable");
       if (response.status === 409) {
         setQuote(null); setQuoteState("loading"); setQuoteAttempt((value) => value + 1);
         const text = result.error === 'Idempotency key reused'
